@@ -70,8 +70,11 @@ class WalkinController extends Controller
         }
 
         $patientClassification = $validated['patient_classification'] ?? 'Regular Patient';
-        if ($age !== null && $age >= 60 && $patientClassification !== 'PWD') {
+        $isSenior = ($age !== null && $age >= 60) || ($age === null && strtolower((string) $ageCategory) === 'senior citizen');
+        if ($isSenior && $patientClassification !== 'PWD') {
             $patientClassification = 'Senior Citizen';
+        } elseif (!$isSenior && $patientClassification === 'Senior Citizen') {
+            $patientClassification = 'Regular Patient';
         }
 
         if ($existingUser) {

@@ -9,12 +9,12 @@
       </h3>
 
       <!-- Expired Medicines Alert Banner -->
-      <div v-if="summaryCounts.expired > 0" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3">
+      <div v-if="summaryCounts.expiredItems > 0" class="mb-6 bg-red-50 border border-red-200 rounded-xl p-4 flex items-center gap-3">
         <svg class="w-6 h-6 text-red-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
         </svg>
         <p class="text-red-700 text-sm font-semibold">
-          {{ summaryCounts.expired }} medicine(s) have expired! Please notify the nurse immediately.
+          {{ summaryCounts.expiredItems }} medicine(s) ({{ summaryCounts.expired.toLocaleString() }} total stock) have expired! Please notify the nurse immediately.
         </p>
       </div>
 
@@ -78,28 +78,32 @@
         <div class="border border-emerald-200 bg-emerald-50/30 rounded-xl p-4 flex items-center justify-between">
           <div>
             <div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">In Stock</div>
-            <div class="text-2xl font-bold text-emerald-600">{{ summaryCounts.inStock }}</div>
+            <div class="text-2xl font-bold text-emerald-600">{{ summaryCounts.inStock.toLocaleString() }}</div>
+            <div class="text-[11px] text-gray-400">Total available stock</div>
           </div>
         </div>
         <!-- Low Stock -->
         <div class="border border-amber-200 bg-amber-50/30 rounded-xl p-4 flex items-center justify-between">
           <div>
             <div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Low Stock</div>
-            <div class="text-2xl font-bold text-amber-600">{{ summaryCounts.lowStock }}</div>
+            <div class="text-2xl font-bold text-amber-600">{{ summaryCounts.lowStock.toLocaleString() }}</div>
+            <div class="text-[11px] text-gray-400">Low stock units</div>
           </div>
         </div>
         <!-- Critical -->
         <div class="border border-red-200 bg-red-50/30 rounded-xl p-4 flex items-center justify-between">
           <div>
             <div class="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Critical</div>
-            <div class="text-2xl font-bold text-red-600">{{ summaryCounts.critical }}</div>
+            <div class="text-2xl font-bold text-red-600">{{ summaryCounts.critical.toLocaleString() }}</div>
+            <div class="text-[11px] text-gray-400">Out-of-stock items</div>
           </div>
         </div>
         <!-- Expired -->
         <div class="border border-red-300 bg-red-100/40 rounded-xl p-4 flex items-center justify-between">
           <div>
             <div class="text-xs font-semibold text-red-500 uppercase tracking-wide mb-1">Expired</div>
-            <div class="text-2xl font-bold text-red-700">{{ summaryCounts.expired }}</div>
+            <div class="text-2xl font-bold text-red-700">{{ summaryCounts.expired.toLocaleString() }}</div>
+            <div class="text-[11px] text-red-400">Total expired stock</div>
           </div>
         </div>
       </div>
@@ -145,9 +149,10 @@ const isExpiringSoon = (medicine) => {
 };
 
 const filteredMedicines = computed(() => {
-  if (!searchQuery.value) return props.medicines;
-  const q = searchQuery.value.toLowerCase();
-  return props.medicines.filter(m => m.name.toLowerCase().includes(q));
+  const list = !searchQuery.value
+    ? [...props.medicines]
+    : props.medicines.filter(m => m.name.toLowerCase().includes(searchQuery.value.toLowerCase()));
+  return list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 });
 
 const summaryCounts = computed(() => {
@@ -155,15 +160,23 @@ const summaryCounts = computed(() => {
   let lowStock = 0;
   let critical = 0;
   let expired = 0;
+  let expiredItems = 0;
 
   props.medicines.forEach(m => {
-    if (isExpired(m)) expired++;
-    if (m.status === 'In Stock') inStock++;
-    else if (m.status === 'Low Stock') lowStock++;
-    else if (m.status === 'Critical') critical++;
+    const qty = Number(m.stock || 0);
+    if (isExpired(m)) {
+      expiredItems++;
+      expired += qty;
+    } else if (m.status === 'In Stock') {
+      inStock += qty;
+    } else if (m.status === 'Low Stock') {
+      lowStock += qty;
+    } else if (m.status === 'Critical') {
+      critical++;
+    }
   });
 
-  return { inStock, lowStock, critical, expired };
+  return { inStock, lowStock, critical, expired, expiredItems };
 });
 
 const badgeClass = (status) => {

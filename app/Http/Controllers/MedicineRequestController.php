@@ -71,7 +71,18 @@ class MedicineRequestController extends Controller
 
         $medicine = Medicine::findOrFail($validated['medicine_id']);
 
-        // Block requesting expired medicines
+        // Keep stock & active expiry synced from non-expired FEFO batches before validating
+        $medicine->syncStockFromBatches();
+        $medicine->refresh();
+
+        // Block requesting expired medicines (or medicines with 0 non-expired stock)
+        if ($medicine->stock <= 0 && $medicine->expiredBatches()->exists()) {
+            $msg = "{$medicine->name} only has expired stock and cannot be requested.";
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $msg], 422);
+            }
+            return redirect()->back()->withErrors(['medicine_id' => $msg])->withInput();
+        }
         if ($medicine->expiration_date && \Carbon\Carbon::parse($medicine->expiration_date)->lte(\Carbon\Carbon::today())) {
             $msg = "{$medicine->name} is expired and cannot be requested.";
             if ($request->expectsJson()) {
@@ -180,8 +191,8 @@ class MedicineRequestController extends Controller
             return redirect()->back()->withErrors(['quantity' => $msg])->withInput();
         }
 
-        // Deduct/reserve stock immediately upon request submission
-        $medicine->decrement('stock', $qty);
+        // Deduct/reserve stock immediately using FEFO (earliest-expiring non-expired batch first)
+        $medicine->deductFefo($qty);
 
         $medicineRequest = MedicineRequest::create([
             'user_id'              => auth()->id(),
@@ -467,11 +478,11 @@ class MedicineRequestController extends Controller
 
         $qty = $medicineRequest->quantity ?? 1;
 
-        // Return stock back to inventory if linked to a medicine
+        // Return stock back to inventory (FEFO) if linked to a medicine
         if ($medicineRequest->medicine_id) {
             $medicine = Medicine::find($medicineRequest->medicine_id);
             if ($medicine) {
-                $medicine->increment('stock', $qty);
+                $medicine->restoreFefo($qty);
             }
         }
 
@@ -586,7 +597,7 @@ class MedicineRequestController extends Controller
                     }
                     return redirect()->back()->with('error', $msg);
                 }
-                $medicine->decrement('stock', $diff);
+                $medicine->deductFefo($diff);
 
                 // Send notification to resident about the added medicine
                 AppNotification::create([
@@ -602,7 +613,7 @@ class MedicineRequestController extends Controller
                 $returnedQty = abs($diff);
 
                 if ($isRestockedReason) {
-                    $medicine->increment('stock', $returnedQty);
+                    $medicine->restoreFefo($returnedQty);
                 }
 
                 MedicineReturn::create([

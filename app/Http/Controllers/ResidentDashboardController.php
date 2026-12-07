@@ -19,8 +19,8 @@ class ResidentDashboardController extends Controller
         // Get all user's requests to evaluate cooldowns and active requests
         $userRequests = MedicineRequest::where('user_id', $user->id)->get();
 
-        // Get Available Medicines (for dashboard panel & request form) with cooldown status
-        $medicines = Medicine::all()->map(function ($med) use ($userRequests) {
+        // Get Available Medicines sorted A-Z (for dashboard panel & request form) with cooldown status
+        $medicines = Medicine::orderBy('name', 'asc')->get()->map(function ($med) use ($userRequests) {
             $medData = $med->toArray();
             $medData['status'] = $med->status;
 

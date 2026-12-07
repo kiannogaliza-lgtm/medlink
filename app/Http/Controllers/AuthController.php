@@ -97,6 +97,13 @@ class AuthController extends Controller
         $age = \Carbon\Carbon::parse($validated['dob'])->age;
         $ageCategory = User::resolveAgeCategory($age);
 
+        $classification = $validated['patient_classification'] ?? 'Regular Patient';
+        if ($age < 60 && $classification === 'Senior Citizen') {
+            return back()
+                ->withErrors(['patient_classification' => 'Senior Citizen classification is only available for patients aged 60 and above.'])
+                ->withInput();
+        }
+
         $gender = ($validated['gender'] ?? null) === 'Other' && !empty($validated['gender_other'])
             ? $validated['gender_other']
             : ($validated['gender'] ?? null);
@@ -111,7 +118,7 @@ class AuthController extends Controller
             'age'                     => $age,
             'age_category'            => $ageCategory,
             'gender'                  => $gender,
-            'patient_classification'  => $validated['patient_classification'] ?? 'Regular Patient',
+            'patient_classification'  => $classification,
             'password'                => Hash::make($validated['password']),
             'role'                    => $role,
             'status'                  => $isResident ? 'pending' : 'active',
@@ -332,6 +339,16 @@ class AuthController extends Controller
             return back()->withErrors([
                 'phone_number' => 'Your account is deactivated or inactive. Please contact Barangay Honrado Health Center for assistance.',
             ])->onlyInput('phone_number');
+        }
+
+        // Temporary toggle: bypass login SMS OTP while config('otp.login_enabled') is false
+        if (!config('otp.login_enabled', true)) {
+            return $this->completeLogin(
+                $request,
+                $user,
+                $request->boolean('remember'),
+                'Successful authentication (password; login OTP temporarily disabled).'
+            );
         }
 
         // Check login OTP lockout

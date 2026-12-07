@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class Medicine extends Model
 {
@@ -84,4 +86,126 @@ class Medicine extends Model
     }
 
     protected $appends = ['status', 'age_limit_label'];
+
+    public function batches(): HasMany
+    {
+        return $this->hasMany(MedicineBatch::class);
+    }
+
+    /**
+     * Active (non-expired, non-disposed, qty > 0) batches ordered FEFO (earliest expiry first).
+     */
+    public function activeBatches(): HasMany
+    {
+        return $this->hasMany(MedicineBatch::class)
+            ->active()
+            ->orderByRaw('CASE WHEN expiration_date IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('expiration_date', 'asc')
+            ->orderBy('id', 'asc');
+    }
+
+    /**
+     * Expired (non-disposed, qty > 0, expiration_date <= today) batches.
+     */
+    public function expiredBatches(): HasMany
+    {
+        return $this->hasMany(MedicineBatch::class)
+            ->expired()
+            ->orderBy('expiration_date', 'asc');
+    }
+
+    /**
+     * Recalculate medicine.stock and earliest active release/expiration date from non-expired batches.
+     * Expired batches are automatically excluded from dispendable stock.
+     */
+    public function syncStockFromBatches(): void
+    {
+        if (!Schema::hasTable('medicine_batches')) {
+            return;
+        }
+
+        $active = $this->activeBatches()->get();
+        $totalActiveStock = (int) $active->sum('quantity');
+        $earliest = $active->first();
+
+        $this->stock = $totalActiveStock;
+        if ($earliest) {
+            $this->release_date = $earliest->release_date?->format('Y-m-d');
+            $this->expiration_date = $earliest->expiration_date?->format('Y-m-d');
+        } elseif ($totalActiveStock === 0) {
+            // If all batches are expired or empty, keep earliest remaining non-disposed batch date for reference or clear if none
+            $anyNonDisposed = $this->batches()->whereNull('disposed_at')->where('quantity', '>', 0)->orderBy('expiration_date', 'asc')->first();
+            $this->release_date = $anyNonDisposed?->release_date?->format('Y-m-d');
+            $this->expiration_date = $anyNonDisposed?->expiration_date?->format('Y-m-d');
+        }
+        $this->save();
+    }
+
+    /**
+     * Deduct stock using FEFO (First-Expired, First-Out) strictly from non-expired batches.
+     */
+    public function deductFefo(int $qty): void
+    {
+        if ($qty <= 0) {
+            return;
+        }
+
+        if (!Schema::hasTable('medicine_batches') || !$this->batches()->exists()) {
+            $this->decrement('stock', $qty);
+            return;
+        }
+
+        $remaining = $qty;
+        $active = $this->activeBatches()->get();
+
+        foreach ($active as $batch) {
+            if ($remaining <= 0) {
+                break;
+            }
+            $take = min($batch->quantity, $remaining);
+            $batch->decrement('quantity', $take);
+            $remaining -= $take;
+        }
+
+        $this->syncStockFromBatches();
+    }
+
+    /**
+     * Restore stock back to the earliest-expiring non-expired batch (or create/update one).
+     */
+    public function restoreFefo(int $qty): void
+    {
+        if ($qty <= 0) {
+            return;
+        }
+
+        if (!Schema::hasTable('medicine_batches') || !$this->batches()->exists()) {
+            $this->increment('stock', $qty);
+            return;
+        }
+
+        $target = $this->batches()
+            ->whereNull('disposed_at')
+            ->where(function ($q) {
+                $today = \Carbon\Carbon::today()->toDateString();
+                $q->whereNull('expiration_date')->orWhereDate('expiration_date', '>', $today);
+            })
+            ->orderByRaw('CASE WHEN expiration_date IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('expiration_date', 'asc')
+            ->first();
+
+        if ($target) {
+            $target->increment('quantity', $qty);
+        } else {
+            $this->batches()->create([
+                'batch_number'     => 'RET-' . now()->format('Ymd-His'),
+                'quantity'         => $qty,
+                'initial_quantity' => $qty,
+                'release_date'     => $this->release_date,
+                'expiration_date'  => $this->expiration_date,
+            ]);
+        }
+
+        $this->syncStockFromBatches();
+    }
 }

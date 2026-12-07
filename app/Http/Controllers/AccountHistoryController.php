@@ -45,6 +45,8 @@ class AccountHistoryController extends Controller
      */
     public function index(Request $request)
     {
+        app(\App\Services\InactiveAccountService::class)->deactivateInactiveAccounts();
+
         $logs = $this->buildFilteredQuery($request)->paginate(20)->withQueryString();
 
         // Statistics

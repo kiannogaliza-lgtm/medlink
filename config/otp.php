@@ -19,5 +19,8 @@ return [
 
     'max_sends_per_hour' => 15,
 
+    // Temporarily disabled for local modifications; set to true to re-enable login OTP
+    'login_enabled' => (bool) env('OTP_LOGIN_ENABLED', false),
+
     'log_fallback' => (bool) env('OTP_LOG_FALLBACK', false),
 ];

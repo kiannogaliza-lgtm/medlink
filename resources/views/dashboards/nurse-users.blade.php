@@ -47,15 +47,27 @@
 @section('content')
     {{-- Header --}}
     <div class="bg-white rounded-xl border border-gray-200 p-6 mb-6">
-        <div class="flex items-center justify-between mb-5">
-            <h2 class="text-base font-bold text-gray-900 flex items-center gap-2">
-                <span class="material-icons-outlined text-blue-500" style="font-size:22px;">manage_accounts</span>
-                User Account Management
-            </h2>
-            <button onclick="openAddModal()" id="btn-add-user" class="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-all shadow-sm hover:shadow-md">
-                <span class="material-icons-outlined" style="font-size:18px;">add</span>
-                Add User
-            </button>
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+                <h2 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                    <span class="material-icons-outlined text-blue-500" style="font-size:22px;">manage_accounts</span>
+                    User Account Management
+                </h2>
+                <p class="text-xs text-gray-500 mt-0.5">Resident &amp; BHW accounts inactive for {{ $inactiveDays ?? 30 }}+ days are automatically deactivated, logged in Account History, and trigger Nurse notifications.</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <form method="POST" action="{{ route('nurse.users.check-inactive') }}">
+                    @csrf
+                    <button type="submit" class="flex items-center gap-1.5 px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs sm:text-sm font-semibold rounded-lg transition-all cursor-pointer" title="Scan and deactivate Resident/BHW accounts inactive for {{ $inactiveDays ?? 30 }}+ days">
+                        <span class="material-icons-outlined" style="font-size:18px;">person_off</span>
+                        <span>Check Inactive ({{ $inactiveDays ?? 30 }}d+)</span>
+                    </button>
+                </form>
+                <button onclick="openAddModal()" id="btn-add-user" class="flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-lg transition-all shadow-sm hover:shadow-md cursor-pointer">
+                    <span class="material-icons-outlined" style="font-size:18px;">add</span>
+                    Add User
+                </button>
+            </div>
         </div>
 
         {{-- Role Tabs & Search --}}
@@ -199,7 +211,7 @@
                             {{-- Actions --}}
                             <td class="py-3.5 px-4">
                                 <div class="flex items-center gap-2">
-                                    <button onclick="openEditModal({{ $user->id }}, '{{ addslashes($user->first_name) }}', '{{ addslashes($user->last_name) }}', '{{ $user->phone_number }}', '{{ $user->role }}', '{{ $user->status ?? 'active' }}', '{{ $user->profile_photo ? asset('storage/' . $user->profile_photo) : '' }}', {{ $user->age !== null ? $user->age : 'null' }}, {{ $user->is_maintenance ? 1 : 0 }}, {{ $user->can_manage_nurses ? 1 : 0 }}, '{{ $user->dob ? $user->dob->format('Y-m-d') : '' }}')"
+                                    <button onclick="openEditModal({{ $user->id }}, '{{ addslashes($user->first_name) }}', '{{ addslashes($user->last_name) }}', '{{ $user->phone_number }}', '{{ $user->role }}', '{{ $user->status ?? 'active' }}', '{{ $user->profile_photo ? asset('storage/' . $user->profile_photo) : '' }}', {{ $user->age !== null ? $user->age : 'null' }}, {{ $user->is_maintenance ? 1 : 0 }}, {{ $user->can_manage_nurses ? 1 : 0 }}, '{{ $user->dob ? $user->dob->format('Y-m-d') : '' }}', '{{ addslashes($user->patient_classification ?? 'Regular Patient') }}')"
                                         class="w-8 h-8 rounded-md bg-blue-50 hover:bg-blue-100 flex items-center justify-center text-blue-600 transition-colors" title="Edit">
                                         <span class="material-icons-outlined" style="font-size:17px;">edit</span>
                                     </button>
@@ -306,9 +318,18 @@
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-1">Age (Auto)</label>
-                            <input type="number" name="age" id="add-age" min="0" max="130" placeholder="Auto from DOB" value="{{ old('age') }}"
+                            <input type="number" name="age" id="add-age" min="0" max="130" placeholder="Auto from DOB" value="{{ old('age') }}" oninput="syncUserSeniorOption('add-age', 'add-classification', 'add-senior-opt')"
                                 class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400">
                         </div>
+                    </div>
+                    <div id="add-classification-wrap" class="hidden">
+                        <label class="block text-sm font-semibold text-gray-700 mb-1">Patient Classification</label>
+                        <select name="patient_classification" id="add-classification"
+                            class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
+                            <option value="Regular Patient" {{ old('patient_classification', 'Regular Patient') === 'Regular Patient' ? 'selected' : '' }}>Regular Patient</option>
+                            <option value="PWD" {{ old('patient_classification') === 'PWD' ? 'selected' : '' }}>PWD (Person with Disability)</option>
+                            <option id="add-senior-opt" value="Senior Citizen" disabled {{ old('patient_classification') === 'Senior Citizen' ? 'selected' : '' }}>Senior Citizen (60+ yrs only)</option>
+                        </select>
                     </div>
                     <div id="add-nurse-access-wrap" class="hidden p-3.5 rounded-xl bg-blue-50/70 border border-blue-100">
                         <label class="flex items-center gap-3 cursor-pointer">
@@ -404,9 +425,18 @@
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-1">Age (Auto)</label>
-                            <input type="number" name="age" id="edit-age" min="0" max="130" placeholder="Auto from DOB"
+                            <input type="number" name="age" id="edit-age" min="0" max="130" placeholder="Auto from DOB" oninput="syncUserSeniorOption('edit-age', 'edit-classification', 'edit-senior-opt')"
                                 class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400">
                         </div>
+                    </div>
+                    <div id="edit-classification-wrap" class="hidden">
+                        <label class="block text-sm font-semibold text-gray-700 mb-1">Patient Classification</label>
+                        <select name="patient_classification" id="edit-classification"
+                            class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
+                            <option value="Regular Patient">Regular Patient</option>
+                            <option value="PWD">PWD (Person with Disability)</option>
+                            <option id="edit-senior-opt" value="Senior Citizen" disabled>Senior Citizen (60+ yrs only)</option>
+                        </select>
                     </div>
                     <div id="edit-nurse-access-wrap" class="hidden p-3.5 rounded-xl bg-blue-50/70 border border-blue-100">
                         <label class="flex items-center gap-3 cursor-pointer">
@@ -505,16 +535,46 @@
         }
     }
 
-    // Toggle Nurse Account Management checkbox visibility based on role
+    // Toggle role-dependent fields (BHW Nurse Access + Resident Patient Classification)
     function toggleAddNurseAccess() {
         const role = document.getElementById('add-role')?.value;
         const wrap = document.getElementById('add-nurse-access-wrap');
         if (wrap) wrap.classList.toggle('hidden', role !== 'bhw');
+        const classWrap = document.getElementById('add-classification-wrap');
+        if (classWrap) classWrap.classList.toggle('hidden', role !== 'resident');
+        syncUserSeniorOption('add-age', 'add-classification', 'add-senior-opt');
     }
     function toggleEditNurseAccess() {
         const role = document.getElementById('edit-role')?.value;
         const wrap = document.getElementById('edit-nurse-access-wrap');
         if (wrap) wrap.classList.toggle('hidden', role !== 'bhw');
+        const classWrap = document.getElementById('edit-classification-wrap');
+        if (classWrap) classWrap.classList.toggle('hidden', role !== 'resident');
+        syncUserSeniorOption('edit-age', 'edit-classification', 'edit-senior-opt');
+    }
+
+    function syncUserSeniorOption(ageId, selectId, seniorOptId) {
+        const ageEl = document.getElementById(ageId);
+        const selEl = document.getElementById(selectId);
+        const optEl = document.getElementById(seniorOptId);
+        if (!ageEl || !selEl || !optEl) return;
+
+        const raw = ageEl.value;
+        const ageNum = raw !== '' && !isNaN(raw) ? parseInt(raw, 10) : null;
+
+        if (ageNum !== null && ageNum >= 60) {
+            optEl.disabled = false;
+            optEl.textContent = 'Senior Citizen';
+            if (selEl.value !== 'PWD') {
+                selEl.value = 'Senior Citizen';
+            }
+        } else {
+            optEl.disabled = true;
+            optEl.textContent = 'Senior Citizen (60+ yrs only)';
+            if (selEl.value === 'Senior Citizen') {
+                selEl.value = 'Regular Patient';
+            }
+        }
     }
 
     // ADD Modal
@@ -533,7 +593,14 @@
     function syncUserDobToAge(dobId, ageId) {
         const dobEl = document.getElementById(dobId);
         const ageEl = document.getElementById(ageId);
-        if (!dobEl || !ageEl || !dobEl.value) return;
+        if (!dobEl || !ageEl) return;
+
+        if (!dobEl.value) {
+            ageEl.value = '';
+            if (ageId === 'add-age') syncUserSeniorOption('add-age', 'add-classification', 'add-senior-opt');
+            if (ageId === 'edit-age') syncUserSeniorOption('edit-age', 'edit-classification', 'edit-senior-opt');
+            return;
+        }
 
         const parts = dobEl.value.split('-').map(Number);
         if (parts.length !== 3 || parts.some(isNaN)) return;
@@ -547,10 +614,12 @@
         if (age >= 0 && age <= 130) {
             ageEl.value = String(age);
         }
+        if (ageId === 'add-age') syncUserSeniorOption('add-age', 'add-classification', 'add-senior-opt');
+        if (ageId === 'edit-age') syncUserSeniorOption('edit-age', 'edit-classification', 'edit-senior-opt');
     }
 
     // EDIT Modal
-    function openEditModal(id, firstName, lastName, phone, role, status, photoUrl, age, isMaintenance, canManageNurses, dob) {
+    function openEditModal(id, firstName, lastName, phone, role, status, photoUrl, age, isMaintenance, canManageNurses, dob, classification) {
         document.getElementById('edit-form').action = '/nurse/users/' + id;
         document.getElementById('edit-first-name').value = firstName;
         document.getElementById('edit-last-name').value = lastName;
@@ -559,6 +628,8 @@
         document.getElementById('edit-age').value = age !== undefined && age !== null ? age : '';
         if (dob) syncUserDobToAge('edit-dob', 'edit-age');
         document.getElementById('edit-role').value = role;
+        const editClassEl = document.getElementById('edit-classification');
+        if (editClassEl) editClassEl.value = classification || 'Regular Patient';
         document.getElementById('edit-status').value = status;
         document.getElementById('edit-maintenance').value = isMaintenance ? '1' : '0';
         const accessCheckbox = document.getElementById('edit-can-manage-nurses');

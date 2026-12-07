@@ -14,6 +14,8 @@ class NurseDashboardController extends Controller
      */
     public function index()
     {
+        app(\App\Services\InactiveAccountService::class)->deactivateInactiveAccounts();
+
         $pendingRequests = MedicineRequest::with('user')
             ->where('status', 'Pending')
             ->latest()
@@ -31,8 +33,12 @@ class NurseDashboardController extends Controller
 
         $totalLowStock = $lowStockCount + $criticalCount;
 
-        // Expired medicines
-        $expiredCount = Medicine::whereNotNull('expiration_date')->where('expiration_date', '<=', \Carbon\Carbon::today())->count();
+        // Expired medicines (total expired non-disposed stock units from batches)
+        $expiredCount = \Illuminate\Support\Facades\Schema::hasTable('medicine_batches')
+            ? (int) \App\Models\MedicineBatch::expired()->sum('quantity')
+            : (int) Medicine::whereNotNull('expiration_date')
+                ->where('expiration_date', '<=', \Carbon\Carbon::today())
+                ->sum('stock');
 
         // Medicine data for bar chart
         $medicines = Medicine::orderBy('stock', 'desc')->limit(6)->get();
@@ -74,11 +80,26 @@ class NurseDashboardController extends Controller
     }
 
     /**
-     * Show the medicine inventory management page.
+     * Show the medicine inventory management page (Active Batches, Expired Medicines, Disposal Log, Parameters).
      */
     public function inventory(Request $request)
     {
-        $query = Medicine::query();
+        $activeTab = $request->query('tab', 'active');
+        if (!in_array($activeTab, ['active', 'expired', 'disposal', 'purchase-requests', 'parameters'], true)) {
+            $activeTab = 'active';
+        }
+
+        // Sync any medicine whose earliest batch has crossed into expired so active stock stays accurate
+        if (\Illuminate\Support\Facades\Schema::hasTable('medicine_batches')) {
+            $staleMedicineIds = \App\Models\MedicineBatch::expired()
+                ->pluck('medicine_id')
+                ->unique();
+            if ($staleMedicineIds->isNotEmpty()) {
+                Medicine::whereIn('id', $staleMedicineIds)->each(fn (Medicine $m) => $m->syncStockFromBatches());
+            }
+        }
+
+        $query = Medicine::with(['activeBatches', 'expiredBatches']);
 
         // Search
         if ($request->filled('search')) {
@@ -103,11 +124,11 @@ class NurseDashboardController extends Controller
             } elseif ($request->status === 'Critical') {
                 $query->where('stock', '<=', 0);
             } elseif ($request->status === 'Expired') {
-                $query->whereNotNull('expiration_date')->where('expiration_date', '<=', \Carbon\Carbon::today());
+                $query->whereHas('expiredBatches');
             }
         }
 
-        // Sort (only actual database columns; 'status' is a computed accessor)
+        // Sort (alphabetical A-Z by name by default)
         $sort = $request->input('sort', 'name');
         $direction = $request->input('direction', 'asc');
         $allowedSorts = ['name', 'dosage', 'category', 'stock', 'unit', 'expiration_date'];
@@ -120,12 +141,54 @@ class NurseDashboardController extends Controller
 
         $medicines = $query->paginate(10)->withQueryString();
 
-        // Summary counts
-        $inStockCount = Medicine::whereColumn('stock', '>', 'reorder_level')->count();
-        $lowStockCount = Medicine::whereColumn('stock', '<=', 'reorder_level')->where('stock', '>', 0)->count();
+        // Summary counts (stock quantities from non-expired active stock & expired batches)
+        $inStockCount = (int) Medicine::whereColumn('stock', '>', 'reorder_level')->sum('stock');
+        $lowStockCount = (int) Medicine::whereColumn('stock', '<=', 'reorder_level')->where('stock', '>', 0)->sum('stock');
         $criticalCount = Medicine::where('stock', '<=', 0)->count();
-        $expiredCount = Medicine::whereNotNull('expiration_date')->where('expiration_date', '<=', \Carbon\Carbon::today())->count();
-        $totalItems = Medicine::count();
+        $expiredCount = \Illuminate\Support\Facades\Schema::hasTable('medicine_batches')
+            ? (int) \App\Models\MedicineBatch::expired()->sum('quantity')
+            : (int) Medicine::whereNotNull('expiration_date')->where('expiration_date', '<=', \Carbon\Carbon::today())->sum('stock');
+        $expiredBatchCount = \Illuminate\Support\Facades\Schema::hasTable('medicine_batches')
+            ? \App\Models\MedicineBatch::expired()->count()
+            : 0;
+        $totalItems = $inStockCount + $lowStockCount + $expiredCount;
+        $totalVarieties = Medicine::count();
+
+        // Expired batches (automatically moved here once expiration_date <= today)
+        $expiredBatches = \Illuminate\Support\Facades\Schema::hasTable('medicine_batches')
+            ? \App\Models\MedicineBatch::with('medicine')
+                ->expired()
+                ->join('medicines', 'medicines.id', '=', 'medicine_batches.medicine_id')
+                ->orderBy('medicines.name', 'asc')
+                ->orderBy('medicine_batches.expiration_date', 'asc')
+                ->select('medicine_batches.*')
+                ->get()
+            : collect();
+
+        // Disposed batches (Disposal Log)
+        $disposedBatches = \Illuminate\Support\Facades\Schema::hasTable('medicine_batches')
+            ? \App\Models\MedicineBatch::with('medicine')
+                ->disposed()
+                ->orderBy('disposed_at', 'desc')
+                ->get()
+            : collect();
+
+        $parameters = \App\Models\SystemSetting::inventoryParameters();
+        $disposalMethods = \App\Models\MedicineBatch::DISPOSAL_METHODS;
+
+        // Low & Critical Stock medicines (for 1-click Purchase Request creation)
+        $criticalAndLowMedicines = Medicine::where(function ($q) {
+            $q->where('stock', '<=', 0)
+              ->orWhereColumn('stock', '<=', 'reorder_level');
+        })->orderBy('stock', 'asc')->orderBy('name', 'asc')->get();
+
+        $allMedicinesForPr = Medicine::orderBy('name', 'asc')->get(['id', 'name', 'unit', 'stock', 'reorder_level']);
+
+        $purchaseRequests = \Illuminate\Support\Facades\Schema::hasTable('purchase_requests')
+            ? \App\Models\PurchaseRequest::with('medicine')->orderBy('created_at', 'desc')->get()
+            : collect();
+
+        $openPrCount = $purchaseRequests->whereIn('status', ['Pending', 'Approved', 'Ordered'])->count();
 
         return view('dashboards.nurse-inventory', compact(
             'medicines',
@@ -133,7 +196,18 @@ class NurseDashboardController extends Controller
             'lowStockCount',
             'criticalCount',
             'expiredCount',
-            'totalItems'
+            'expiredBatchCount',
+            'totalItems',
+            'totalVarieties',
+            'activeTab',
+            'expiredBatches',
+            'disposedBatches',
+            'parameters',
+            'disposalMethods',
+            'criticalAndLowMedicines',
+            'allMedicinesForPr',
+            'purchaseRequests',
+            'openPrCount'
         ));
     }
 
@@ -142,6 +216,13 @@ class NurseDashboardController extends Controller
      */
     public function returnedMedicines(Request $request)
     {
+        $restockedReasons = [
+            'Dosage adjusted during consultation',
+            'Dosage adjusted by nurse during consultation',
+            'Patient declined / partially returned',
+        ];
+        $restockedLower = array_map('strtolower', $restockedReasons);
+
         $query = \App\Models\MedicineReturn::with(['user', 'medicineRequest', 'medicine', 'recorder'])
             ->orderBy('created_at', 'desc');
 
@@ -152,22 +233,40 @@ class NurseDashboardController extends Controller
                   ->orWhere('reason', 'like', "%{$search}%")
                   ->orWhereHas('user', function ($uq) use ($search) {
                       $uq->where('first_name', 'like', "%{$search}%")
-                         ->orWhere('last_name', 'like', "%{$search}%");
+                         ->orWhere('last_name', 'like', "%{$search}%")
+                         ->orWhere('phone_number', 'like', "%{$search}%");
                   })
                   ->orWhereHas('medicineRequest', function ($mq) use ($search) {
-                      $mq->where('request_id', 'like', "%{$search}%");
+                      $mq->where('request_id', 'like', "%{$search}%")
+                         ->orWhere('receipt_number', 'like', "%{$search}%");
                   });
             });
         }
 
+        $disposition = $request->query('disposition', 'all');
+        if ($disposition === 'restocked') {
+            $query->whereRaw('LOWER(TRIM(reason)) IN (?, ?, ?)', $restockedLower);
+        } elseif ($disposition === 'damaged') {
+            $query->whereRaw('LOWER(TRIM(reason)) NOT IN (?, ?, ?)', $restockedLower);
+        }
+
         $returns = $query->paginate(15)->withQueryString();
-        $totalReturnedUnits = \App\Models\MedicineReturn::sum('quantity_returned');
-        $totalRecords = \App\Models\MedicineReturn::count();
+
+        $allReturns = \App\Models\MedicineReturn::get(['quantity_returned', 'reason']);
+        $totalReturnedUnits = (int) $allReturns->sum('quantity_returned');
+        $totalRecords = $allReturns->count();
+        $restockedUnits = (int) $allReturns
+            ->filter(fn ($r) => in_array(strtolower(trim((string) $r->reason)), $restockedLower, true))
+            ->sum('quantity_returned');
+        $damagedUnits = max(0, $totalReturnedUnits - $restockedUnits);
 
         return view('dashboards.nurse-returned-medicines', compact(
             'returns',
             'totalReturnedUnits',
-            'totalRecords'
+            'restockedUnits',
+            'damagedUnits',
+            'totalRecords',
+            'disposition'
         ));
     }
 
@@ -272,32 +371,88 @@ class NurseDashboardController extends Controller
             ]);
         }
 
-        // 5. Inventory Alerts (Critical / Low Stock / Expired)
-        $medicines = Medicine::all();
-        foreach ($medicines as $med) {
-            $isExpired = $med->expiration_date && \Carbon\Carbon::parse($med->expiration_date)->lte(\Carbon\Carbon::today());
-            if ($med->status === 'Critical' || $med->status === 'Low Stock' || $isExpired) {
-                $ts = $med->updated_at ?? now();
-                $alertLabel = $isExpired ? 'Expired' : $med->status;
+        // 5. Inventory & Batch Expiration Alerts (Expired Batches, Expiring Soon Batches, Critical / Low Stock)
+        if (\Illuminate\Support\Facades\Schema::hasTable('medicine_batches')) {
+            $soonDays = \App\Models\SystemSetting::getInt('expiring_soon_days', 90);
+            $today = \Carbon\Carbon::today();
+            $soonCutoff = $today->copy()->addDays($soonDays);
+
+            // 5a. Expired Batches (auto-segregated; need Nurse verification & disposal)
+            $expiredBatchAlerts = \App\Models\MedicineBatch::with('medicine')
+                ->expired()
+                ->orderBy('expiration_date', 'asc')
+                ->get();
+            foreach ($expiredBatchAlerts as $batch) {
+                $medName = $batch->medicine->name ?? 'Unknown Medicine';
+                $unit = $batch->medicine->unit ?? 'units';
+                $batchNum = $batch->batch_number ?: ('Batch #' . $batch->id);
+                $expStr = $batch->expiration_date ? $batch->expiration_date->format('M d, Y') : 'N/A';
+                $ts = $batch->updated_at ?? $batch->created_at ?? now();
                 $items->push([
                     'category'  => 'inventory',
-                    'title'     => "Inventory Alert: {$med->name}",
-                    'message'   => $isExpired
-                        ? "{$med->name} has reached or passed its expiration date (" . \Carbon\Carbon::parse($med->expiration_date)->format('M d, Y') . ")."
-                        : "{$med->name} is currently {$med->status} ({$med->stock} " . ($med->unit ?? 'units') . " remaining).",
-                    'badge'     => $alertLabel,
-                    'icon'      => 'inventory_2',
-                    'color'     => ($med->status === 'Critical' || $isExpired) ? 'red' : 'amber',
-                    'url'       => route('nurse.inventory'),
+                    'title'     => "Expired Batch: {$medName} ({$batchNum})",
+                    'message'   => "Batch {$batchNum} ({$batch->quantity} {$unit}) expired on {$expStr} and was automatically moved to Expired Medicines for verification and disposal.",
+                    'badge'     => 'Expired Batch',
+                    'icon'      => 'event_busy',
+                    'color'     => 'red',
+                    'url'       => route('nurse.inventory', ['tab' => 'expired']),
                     'time'      => $ts,
                     'timestamp' => $ts->timestamp,
-                    'is_unread' => false,
+                    'is_unread' => !$readAt || $ts->gt($readAt),
+                ]);
+            }
+
+            // 5b. Expiring Soon Batches (within Nurse's configured expiring_soon_days parameter)
+            $expiringSoonBatches = \App\Models\MedicineBatch::with('medicine')
+                ->active()
+                ->whereNotNull('medicine_batches.expiration_date')
+                ->whereDate('medicine_batches.expiration_date', '<=', $soonCutoff->toDateString())
+                ->orderBy('medicine_batches.expiration_date', 'asc')
+                ->get();
+            foreach ($expiringSoonBatches as $batch) {
+                $medName = $batch->medicine->name ?? 'Unknown Medicine';
+                $unit = $batch->medicine->unit ?? 'units';
+                $batchNum = $batch->batch_number ?: ('Batch #' . $batch->id);
+                $expStr = $batch->expiration_date ? $batch->expiration_date->format('M d, Y') : 'N/A';
+                $daysLeft = $batch->expiration_date ? max(1, (int) $today->diffInDays($batch->expiration_date, false)) : 0;
+                $ts = $batch->updated_at ?? $batch->created_at ?? now();
+                $items->push([
+                    'category'  => 'inventory',
+                    'title'     => "Expiring Soon: {$medName} ({$batchNum})",
+                    'message'   => "Batch {$batchNum} ({$batch->quantity} {$unit}) expires in {$daysLeft} day(s) on {$expStr}. Verify stock and prioritize FEFO dispensing.",
+                    'badge'     => "Expiring in {$daysLeft}d",
+                    'icon'      => 'schedule',
+                    'color'     => 'amber',
+                    'url'       => route('nurse.inventory', ['tab' => 'active']),
+                    'time'      => $ts,
+                    'timestamp' => $ts->timestamp,
+                    'is_unread' => !$readAt || $ts->gt($readAt),
                 ]);
             }
         }
 
-        // 6. Important Account History Events (Deactivated, Deleted, Password Reset)
-        $accountEvents = \App\Models\AccountLog::whereIn('action', ['Account Deactivated', 'Account Deleted', 'Account Reactivated', 'Password Reset'])
+        // 5c. Critical & Low Stock Alerts (links straight to Purchase Requests tab)
+        $medicines = Medicine::orderBy('name', 'asc')->get();
+        foreach ($medicines as $med) {
+            if ($med->status === 'Critical' || $med->status === 'Low Stock') {
+                $ts = $med->updated_at ?? now();
+                $items->push([
+                    'category'  => 'inventory',
+                    'title'     => "{$med->status} Alert: {$med->name}",
+                    'message'   => "{$med->name} is currently {$med->status} ({$med->stock} " . ($med->unit ?? 'units') . " remaining; reorder level: {$med->reorder_level}). Click to create a Purchase Request.",
+                    'badge'     => $med->status,
+                    'icon'      => 'shopping_cart_checkout',
+                    'color'     => $med->status === 'Critical' ? 'red' : 'amber',
+                    'url'       => route('nurse.inventory', ['tab' => 'purchase-requests']),
+                    'time'      => $ts,
+                    'timestamp' => $ts->timestamp,
+                    'is_unread' => !$readAt || $ts->gt($readAt),
+                ]);
+            }
+        }
+
+        // 6. Important Account History Events (Inactivity Warnings, Deactivated, Deleted, Password Reset)
+        $accountEvents = \App\Models\AccountLog::whereIn('action', ['Inactivity Warning Sent', 'Account Deactivated', 'Account Deleted', 'Account Reactivated', 'Password Reset'])
             ->orderBy('logged_at', 'desc')
             ->take(15)
             ->get();

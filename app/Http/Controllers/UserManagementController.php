@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Models\AccountLog;
 use App\Models\AppNotification;
 use App\Rules\PhilippineMobile;
+use App\Services\InactiveAccountService;
 use App\Support\PhoneNumber;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -17,8 +18,11 @@ class UserManagementController extends Controller
     /**
      * Display the user management page with filtering and search.
      */
-    public function index(Request $request)
+    public function index(Request $request, InactiveAccountService $inactiveService)
     {
+        // Auto-deactivate Resident/BHW accounts inactive for 1 month (30 days by default)
+        $inactiveService->deactivateInactiveAccounts();
+
         $query = User::registered();
 
         // Role filter
@@ -45,13 +49,40 @@ class UserManagementController extends Controller
         $totalResidents = User::registered()->where('role', 'resident')->count();
         $activeUsers = User::where('status', 'active')->count();
 
+        $inactiveDays = \App\Models\SystemSetting::getInt('inactive_account_days', 30);
+
         return view('dashboards.nurse-users', compact(
             'users',
             'totalNurses',
             'totalBhw',
             'totalResidents',
-            'activeUsers'
+            'activeUsers',
+            'inactiveDays'
         ));
+    }
+
+    /**
+     * Manually trigger an immediate inactivity check for Resident & BHW accounts.
+     */
+    public function checkInactive(InactiveAccountService $inactiveService)
+    {
+        $result = $inactiveService->deactivateInactiveAccounts(null, true);
+        $warned = (int) ($result['warned'] ?? 0);
+
+        if ($result['count'] > 0 || $warned > 0) {
+            $parts = [];
+            if ($warned > 0) {
+                $parts[] = "Sent advance inactivity warning to {$warned} account(s): " . implode(', ', $result['warned_users'] ?? []);
+            }
+            if ($result['count'] > 0) {
+                $parts[] = "Auto-deactivated {$result['count']} account(s) ({$result['days']}+ days inactive): " . implode(', ', $result['users']);
+            }
+            return redirect()->route('nurse.users')
+                ->with('success', implode(' | ', $parts) . '. Logged in Account History & notifications sent.');
+        }
+
+        return redirect()->route('nurse.users')
+            ->with('success', "Inactivity check complete: no Resident or BHW accounts are approaching or past {$result['days']} days of inactivity.");
     }
 
     /**
@@ -69,11 +100,12 @@ class UserManagementController extends Controller
                 new PhilippineMobile,
                 Rule::unique('users', 'phone_number')->where(fn ($q) => $q->where('registration_unverified', false)),
             ],
-            'dob'           => ['nullable', 'date', 'before_or_equal:today'],
-            'age'           => ['nullable', 'integer', 'min:0', 'max:130'],
-            'role'          => ['required', 'in:resident,bhw,nurse'],
-            'password'      => ['required', 'string', 'min:8', 'confirmed'],
-            'profile_photo' => ['nullable', 'file', 'mimetypes:image/*', 'max:51200'],
+            'dob'                    => ['nullable', 'date', 'before_or_equal:today'],
+            'age'                    => ['nullable', 'integer', 'min:0', 'max:130'],
+            'role'                   => ['required', 'in:resident,bhw,nurse'],
+            'patient_classification' => ['nullable', 'string', 'in:Regular Patient,PWD,Senior Citizen'],
+            'password'               => ['required', 'string', 'min:8', 'confirmed'],
+            'profile_photo'          => ['nullable', 'file', 'mimetypes:image/*', 'max:51200'],
         ]);
 
         $photoPath = null;
@@ -86,16 +118,25 @@ class UserManagementController extends Controller
             ? \Carbon\Carbon::parse($dob)->age
             : (isset($validated['age']) && $validated['age'] !== null ? (int) $validated['age'] : null);
 
+        $classification = null;
+        if ($validated['role'] === 'resident') {
+            $classification = $validated['patient_classification'] ?? 'Regular Patient';
+            if (($age === null || $age < 60) && $classification === 'Senior Citizen') {
+                $classification = 'Regular Patient';
+            }
+        }
+
         User::purgeUnverifiedRegistration($validated['phone_number']);
 
         $newUser = User::create([
-            'first_name'        => $validated['first_name'],
-            'last_name'         => $validated['last_name'],
-            'phone_number'      => $validated['phone_number'],
-            'dob'               => $dob,
-            'age'               => $age,
-            'age_category'      => User::resolveAgeCategory($age),
-            'role'              => $validated['role'],
+            'first_name'             => $validated['first_name'],
+            'last_name'              => $validated['last_name'],
+            'phone_number'           => $validated['phone_number'],
+            'dob'                    => $dob,
+            'age'                    => $age,
+            'age_category'           => User::resolveAgeCategory($age),
+            'patient_classification' => $classification,
+            'role'                   => $validated['role'],
             'can_manage_nurses' => $validated['role'] === 'bhw' ? $request->boolean('can_manage_nurses') : false,
             'password'          => Hash::make($validated['password']),
             'status'            => 'active',
@@ -130,10 +171,11 @@ class UserManagementController extends Controller
                     ->ignore($user->id)
                     ->where(fn ($q) => $q->where('registration_unverified', false)),
             ],
-            'dob'           => ['nullable', 'date', 'before_or_equal:today'],
-            'age'           => ['nullable', 'integer', 'min:0', 'max:130'],
-            'role'          => ['required', 'in:resident,bhw,nurse'],
-            'status'        => ['required', 'in:active,inactive'],
+            'dob'                    => ['nullable', 'date', 'before_or_equal:today'],
+            'age'                    => ['nullable', 'integer', 'min:0', 'max:130'],
+            'role'                   => ['required', 'in:resident,bhw,nurse'],
+            'patient_classification' => ['nullable', 'string', 'in:Regular Patient,PWD,Senior Citizen'],
+            'status'                 => ['required', 'in:active,inactive'],
             'is_maintenance'=> ['nullable', 'boolean'],
             'profile_photo' => ['nullable', 'file', 'mimetypes:image/*', 'max:51200'],
         ]);
@@ -155,6 +197,17 @@ class UserManagementController extends Controller
         } elseif (array_key_exists('age', $validated)) {
             $validated['age'] = $validated['age'] !== null && $validated['age'] !== '' ? (int) $validated['age'] : null;
             $validated['age_category'] = User::resolveAgeCategory($validated['age']);
+        }
+
+        if ($validated['role'] === 'resident') {
+            $effectiveAge = $validated['age'] ?? $user->age;
+            $classification = $validated['patient_classification'] ?? ($user->patient_classification ?? 'Regular Patient');
+            if (($effectiveAge === null || $effectiveAge < 60) && $classification === 'Senior Citizen') {
+                $classification = 'Regular Patient';
+            }
+            $validated['patient_classification'] = $classification;
+        } else {
+            unset($validated['patient_classification']);
         }
 
         $previousStatus = $user->status;
@@ -193,6 +246,8 @@ class UserManagementController extends Controller
             );
         }
         if ($previousStatus !== 'inactive' && $user->status === 'inactive') {
+            $user->update(['active_session_token' => null]);
+
             AccountLog::record(
                 $user,
                 'Account Deactivated',
@@ -200,6 +255,8 @@ class UserManagementController extends Controller
                 $actorName,
                 'nurse'
             );
+
+            app(InactiveAccountService::class)->notifyAccountStatusAction($user, 'deactivated', $actorName);
         } elseif ($previousStatus === 'inactive' && $user->status === 'active') {
             AccountLog::record(
                 $user,
@@ -283,13 +340,18 @@ class UserManagementController extends Controller
         }
 
         $actorName = auth()->check() ? trim(auth()->user()->first_name . ' ' . auth()->user()->last_name) : 'Barangay Nurse';
+        $wasInactive = $user->status === 'inactive';
         AccountLog::record(
             $user,
             'Account Deleted',
-            "Account permanently deleted by Nurse {$actorName}.",
+            $wasInactive
+                ? "Inactive/disabled account permanently deleted by Nurse {$actorName}."
+                : "Account permanently deleted by Nurse {$actorName}.",
             $actorName,
             'nurse'
         );
+
+        app(InactiveAccountService::class)->notifyAccountStatusAction($user, 'deleted', $actorName);
 
         if ($user->profile_photo && Storage::disk('public')->exists($user->profile_photo)) {
             Storage::disk('public')->delete($user->profile_photo);

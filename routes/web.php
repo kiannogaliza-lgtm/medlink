@@ -113,13 +113,25 @@ Route::middleware(['auth', 'single.device'])->group(function () {
         Route::patch('/nurse/patient-verification/{user}/reject', [PatientVerificationController::class, 'reject'])->name('patient.reject');
         Route::delete('/nurse/patient-verification/{user}', [PatientVerificationController::class, 'destroy'])->name('patient.destroy');
 
-        // Medicine CRUD
+        // Medicine CRUD, FEFO Batches, Disposal & Inventory Parameters
         Route::post('/nurse/medicines', [MedicineController::class, 'store'])->name('medicines.store');
         Route::put('/nurse/medicines/{medicine}', [MedicineController::class, 'update'])->name('medicines.update');
         Route::delete('/nurse/medicines/{medicine}', [MedicineController::class, 'destroy'])->name('medicines.destroy');
+        Route::post('/nurse/medicines/{medicine}/restock', [MedicineController::class, 'restock'])->name('medicines.restock');
+        Route::put('/nurse/medicine-batches/{batch}', [MedicineController::class, 'updateBatch'])->name('medicine-batches.update');
+        Route::post('/nurse/medicine-batches/{batch}/dispose', [MedicineController::class, 'disposeBatch'])->name('medicine-batches.dispose');
+        Route::delete('/nurse/medicine-batches/{batch}', [MedicineController::class, 'destroyBatch'])->name('medicine-batches.destroy');
+        Route::post('/nurse/inventory/parameters', [MedicineController::class, 'updateParameters'])->name('nurse.inventory.parameters');
+
+        // Purchase Requests on Critical / Low Stocks
+        Route::post('/nurse/purchase-requests', [\App\Http\Controllers\PurchaseRequestController::class, 'store'])->name('nurse.purchase-requests.store');
+        Route::patch('/nurse/purchase-requests/{purchaseRequest}/status', [\App\Http\Controllers\PurchaseRequestController::class, 'updateStatus'])->name('nurse.purchase-requests.status');
+        Route::post('/nurse/purchase-requests/{purchaseRequest}/receive', [\App\Http\Controllers\PurchaseRequestController::class, 'receive'])->name('nurse.purchase-requests.receive');
+        Route::delete('/nurse/purchase-requests/{purchaseRequest}', [\App\Http\Controllers\PurchaseRequestController::class, 'destroy'])->name('nurse.purchase-requests.destroy');
 
         // User Management
         Route::get('/nurse/users', [UserManagementController::class, 'index'])->name('nurse.users');
+        Route::post('/nurse/users/check-inactive', [UserManagementController::class, 'checkInactive'])->name('nurse.users.check-inactive');
         Route::post('/nurse/users', [UserManagementController::class, 'store'])->name('users.store');
         Route::put('/nurse/users/{user}', [UserManagementController::class, 'update'])->name('users.update');
         Route::patch('/nurse/users/{user}/toggle-nurse-access', [UserManagementController::class, 'toggleNurseAccess'])->name('users.toggle-nurse-access');

@@ -57,6 +57,7 @@ INSERT IGNORE INTO users (id, first_name, last_name, phone_number, email, role, 
 UPDATE users SET phone_number = '09635254960', updated_at = NOW() WHERE id = 1 AND phone_number = '09111111111';
 UPDATE users SET phone_number = '09635707383', updated_at = NOW() WHERE id = 2 AND phone_number = '09222222222';
 UPDATE users SET phone_number = '09640935908', updated_at = NOW() WHERE id = 3 AND phone_number = '09333333333';
+UPDATE users SET phone_number = '09640935908', updated_at = NOW() WHERE id = 3 AND phone_number = '09333333333';
 " || true
 
 # 6. Start Apache in foreground

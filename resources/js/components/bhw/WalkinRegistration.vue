@@ -104,7 +104,7 @@
                     class="w-full px-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#3ac1eb]/50 focus:border-[#3ac1eb] transition-all bg-gray-50 focus:bg-white appearance-none cursor-pointer">
               <option value="Regular Patient">Regular Patient</option>
               <option value="PWD">PWD (Person with Disability)</option>
-              <option value="Senior Citizen">Senior Citizen</option>
+              <option value="Senior Citizen" :disabled="!isSeniorAge">{{ isSeniorAge ? 'Senior Citizen' : 'Senior Citizen (60+ yrs only)' }}</option>
             </select>
           </div>
         </div>
@@ -297,6 +297,13 @@ const form = reactive({
   symptoms: '',
 });
 
+const isSeniorAge = computed(() => {
+  if (form.age !== '' && form.age !== null && !isNaN(form.age)) {
+    return Number(form.age) >= 60;
+  }
+  return form.agecategory === 'Senior citizen';
+});
+
 const resolveCategoryFromAge = (num) => {
   if (num === null || num === undefined || isNaN(num) || num === '') return '';
   const age = Number(num);
@@ -318,6 +325,8 @@ const onAgeInput = () => {
     } else if (Number(form.age) < 60 && form.patient_classification === 'Senior Citizen') {
       form.patient_classification = 'Regular Patient';
     }
+  } else if (form.patient_classification === 'Senior Citizen') {
+    form.patient_classification = 'Regular Patient';
   }
 };
 

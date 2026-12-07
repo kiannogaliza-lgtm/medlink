@@ -294,7 +294,7 @@
                                            focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition-all">
                                 <option value="Regular Patient" {{ old('patient_classification', 'Regular Patient') === 'Regular Patient' ? 'selected' : '' }}>Regular Patient</option>
                                 <option value="PWD" {{ old('patient_classification') === 'PWD' ? 'selected' : '' }}>PWD (Person with Disability)</option>
-                                <option value="Senior Citizen" {{ old('patient_classification') === 'Senior Citizen' ? 'selected' : '' }}>Senior Citizen</option>
+                                <option id="option-senior-citizen" value="Senior Citizen" disabled {{ old('patient_classification') === 'Senior Citizen' ? 'selected' : '' }}>Senior Citizen (60+ yrs only)</option>
                             </select>
                             <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3.5 text-slate-400">
                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -536,22 +536,42 @@
         function updateAgeCategory(val) {
             const badge = document.getElementById('age-category-badge');
             const classificationSelect = document.getElementById('patient_classification');
+            const seniorOpt = document.getElementById('option-senior-citizen');
             const result = getAgeCategory(val);
             if (!result) {
                 badge.className = 'hidden';
                 badge.textContent = '';
+                if (seniorOpt) {
+                    seniorOpt.disabled = true;
+                    seniorOpt.textContent = 'Senior Citizen (60+ yrs only)';
+                }
+                if (classificationSelect && classificationSelect.value === 'Senior Citizen') {
+                    classificationSelect.value = 'Regular Patient';
+                }
                 return;
             }
             badge.className = `text-[11px] font-bold px-2 py-0.5 rounded-full border transition-all ${result.color}`;
             badge.textContent = result.label;
 
-            // Auto-select Senior Citizen in classification if age >= 60 and user hasn't explicitly chosen PWD
+            // Only unlock Senior Citizen when computed age >= 60; disable and reset otherwise
             if (classificationSelect) {
                 const numericAge = parseInt(val, 10);
-                if (numericAge >= 60 && classificationSelect.value !== 'PWD') {
-                    classificationSelect.value = 'Senior Citizen';
-                } else if (numericAge < 60 && classificationSelect.value === 'Senior Citizen') {
-                    classificationSelect.value = 'Regular Patient';
+                if (numericAge >= 60) {
+                    if (seniorOpt) {
+                        seniorOpt.disabled = false;
+                        seniorOpt.textContent = 'Senior Citizen';
+                    }
+                    if (classificationSelect.value !== 'PWD') {
+                        classificationSelect.value = 'Senior Citizen';
+                    }
+                } else {
+                    if (seniorOpt) {
+                        seniorOpt.disabled = true;
+                        seniorOpt.textContent = 'Senior Citizen (60+ yrs only)';
+                    }
+                    if (classificationSelect.value === 'Senior Citizen') {
+                        classificationSelect.value = 'Regular Patient';
+                    }
                 }
             }
         }
@@ -587,6 +607,7 @@
 
         document.addEventListener('DOMContentLoaded', () => {
             toggleRegisterGenderOther();
+            updateAgeCategory(document.getElementById('age')?.value || '');
             const dobInput = document.getElementById('dob');
             if (dobInput && dobInput.value) {
                 const parts = dobInput.value.split('-');
