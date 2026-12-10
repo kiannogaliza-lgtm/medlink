@@ -604,10 +604,20 @@ class MedicineInventorySeeder extends Seeder
         ];
 
         foreach ($items as $item) {
-            Medicine::updateOrCreate(
+            $med = Medicine::updateOrCreate(
                 ['name' => $item['name']],
                 $item
             );
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('medicine_batches') && !$med->batches()->exists() && (int) $med->stock > 0) {
+                $med->batches()->create([
+                    'batch_number'     => 'BATCH-' . str_pad((string) $med->id, 3, '0', STR_PAD_LEFT) . '-01',
+                    'quantity'         => (int) $med->stock,
+                    'initial_quantity' => (int) $med->stock,
+                    'release_date'     => $med->release_date,
+                    'expiration_date'  => $med->expiration_date,
+                ]);
+            }
         }
     }
 }

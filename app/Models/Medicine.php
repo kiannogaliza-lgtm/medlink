@@ -124,6 +124,21 @@ class Medicine extends Model
             return;
         }
 
+        // Auto-seed an initial batch if a medicine has stock (e.g. from seeder) but no batches yet
+        if (!$this->batches()->exists()) {
+            if ((int) $this->stock > 0) {
+                $this->batches()->create([
+                    'batch_number'     => 'BATCH-' . str_pad((string) $this->id, 3, '0', STR_PAD_LEFT) . '-01',
+                    'quantity'         => (int) $this->stock,
+                    'initial_quantity' => (int) $this->stock,
+                    'release_date'     => $this->release_date,
+                    'expiration_date'  => $this->expiration_date,
+                ]);
+            } else {
+                return;
+            }
+        }
+
         $active = $this->activeBatches()->get();
         $totalActiveStock = (int) $active->sum('quantity');
         $earliest = $active->first();
