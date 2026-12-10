@@ -134,6 +134,25 @@ class AuthController extends Controller
             'resident'
         );
 
+        // Temporary toggle: bypass registration SMS OTP while config('otp.registration_enabled') is false
+        if (!config('otp.registration_enabled', true)) {
+            $user->update([
+                'registration_unverified' => false,
+                'phone_verified_at'       => now(),
+            ]);
+
+            foreach (User::where('role', 'nurse')->where('status', 'active')->get() as $nurse) {
+                \App\Models\AppNotification::create([
+                    'user_id' => $nurse->id,
+                    'type'    => 'info',
+                    'title'   => 'New Resident Verification Needed',
+                    'message' => trim($user->first_name . ' ' . $user->last_name) . ' (' . ($user->phone_number ?? 'No phone') . ') registered and is awaiting account verification.',
+                ]);
+            }
+
+            return $this->completeLogin($request, $user, false, 'User logged in after registration (registration OTP temporarily disabled).');
+        }
+
         $otpResult = $otpService->issue($user->phone_number, 'registration', $user);
 
         $request->session()->put('reg_otp_user_id', $user->id);
@@ -319,6 +338,15 @@ class AuthController extends Controller
 
         // Unverified self-registration: send back to phone OTP verification
         if ($user->registration_unverified) {
+            if (!config('otp.registration_enabled', true)) {
+                $user->update([
+                    'registration_unverified' => false,
+                    'phone_verified_at'       => now(),
+                ]);
+
+                return $this->completeLogin($request, $user, false, 'User logged in (registration OTP temporarily disabled).');
+            }
+
             $request->session()->put('reg_otp_user_id', $user->id);
             $request->session()->put('reg_otp_format', $typedFormat);
 
@@ -555,6 +583,16 @@ class AuthController extends Controller
                 ->withErrors(['forgot' => 'Your account has no valid mobile number on file. Please visit Barangay Honrado Health Center to update it.'], 'forgot')
                 ->withInput()
                 ->with('open_forgot_modal', 'reset');
+        }
+
+        // Temporary toggle: bypass password-reset SMS OTP while config('otp.password_reset_enabled') is false
+        if (!config('otp.password_reset_enabled', true)) {
+            $request->session()->put('pwreset_user_id', $user->id);
+            $request->session()->put('pwreset_format', $typedFormat);
+            $request->session()->put('pwreset_verified_user_id', $user->id);
+            $request->session()->put('pwreset_verified_at', now()->timestamp);
+
+            return redirect()->route('password.new');
         }
 
         $lockoutSeconds = $otpService->lockoutRemaining($user->phone_number, 'password_reset');
