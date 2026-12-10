@@ -99,13 +99,18 @@
                     <input type="text" name="search" value="{{ request('search') }}" placeholder="Search medicines..."
                         class="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400 transition-all">
                 </div>
-                <select name="category" onchange="document.getElementById('filter-form').submit()"
+                <select name="category" id="filter-category" onchange="document.getElementById('filter-form').submit()"
                     class="w-full sm:w-auto px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
                     <option value="all" {{ request('category') == 'all' || !request('category') ? 'selected' : '' }}>All Categories</option>
                     @foreach(\App\Http\Controllers\MedicineController::categories() as $cat)
                         <option value="{{ $cat }}" {{ request('category') == $cat ? 'selected' : '' }}>{{ $cat }}</option>
                     @endforeach
                 </select>
+                <button type="button" onclick="openCategoryModal()"
+                    class="w-full sm:w-auto px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer" title="Add, rename, or delete medicine categories">
+                    <span class="material-icons-outlined" style="font-size:16px;">category</span>
+                    <span>Manage Categories</span>
+                </button>
                 <select name="status" onchange="document.getElementById('filter-form').submit()"
                     class="w-full sm:w-auto px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
                     <option value="all" {{ request('status') == 'all' || !request('status') ? 'selected' : '' }}>All Status</option>
@@ -604,13 +609,22 @@
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-sm font-semibold text-gray-700 mb-1">Category</label>
-                            <select name="category" required class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-sm font-semibold text-gray-700">Category</label>
+                                <button type="button" onclick="toggleQuickCategory('add')" class="text-[11px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer">+ New Category</button>
+                            </div>
+                            <select name="category" id="add-category" required class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
                                 <option value="">Select...</option>
                                 @foreach(\App\Http\Controllers\MedicineController::categories() as $cat)
                                     <option value="{{ $cat }}">{{ $cat }}</option>
                                 @endforeach
                             </select>
+                            <div id="add-quick-cat-wrap" class="hidden mt-2 flex items-center gap-1.5">
+                                <input type="text" id="add-quick-cat-input" placeholder="New category name..."
+                                    class="flex-1 px-3 py-1.5 border border-blue-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30">
+                                <button type="button" onclick="saveQuickCategory('add')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer">Add</button>
+                            </div>
+                            <p id="add-quick-cat-msg" class="hidden text-[11px] mt-1 font-medium"></p>
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-1">Unit</label>
@@ -742,12 +756,21 @@
                     </div>
                     <div class="grid grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-sm font-semibold text-gray-700 mb-1">Category</label>
+                            <div class="flex items-center justify-between mb-1">
+                                <label class="block text-sm font-semibold text-gray-700">Category</label>
+                                <button type="button" onclick="toggleQuickCategory('edit')" class="text-[11px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer">+ New Category</button>
+                            </div>
                             <select name="category" id="edit-category" required class="w-full px-4 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 cursor-pointer">
                                 @foreach(\App\Http\Controllers\MedicineController::categories() as $cat)
                                     <option value="{{ $cat }}">{{ $cat }}</option>
                                 @endforeach
                             </select>
+                            <div id="edit-quick-cat-wrap" class="hidden mt-2 flex items-center gap-1.5">
+                                <input type="text" id="edit-quick-cat-input" placeholder="New category name..."
+                                    class="flex-1 px-3 py-1.5 border border-blue-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30">
+                                <button type="button" onclick="saveQuickCategory('edit')" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg cursor-pointer">Add</button>
+                            </div>
+                            <p id="edit-quick-cat-msg" class="hidden text-[11px] mt-1 font-medium"></p>
                         </div>
                         <div>
                             <label class="block text-sm font-semibold text-gray-700 mb-1">Unit</label>
@@ -1065,6 +1088,57 @@
         </div>
     </div>
 
+    {{-- MEDICINE CATEGORY MAINTENANCE Modal --}}
+    <div class="modal-overlay" id="category-modal">
+        <div class="modal-content" style="max-width: 540px;">
+            <div class="flex items-center justify-between mb-4">
+                <div>
+                    <h3 class="text-lg font-bold text-gray-900">Medicine Category Maintenance</h3>
+                    <p class="text-xs text-gray-500 mt-0.5">Add, rename, or remove medicine categories (automatically sorted A–Z).</p>
+                </div>
+                <button type="button" onclick="closeCategoryModal()" class="text-gray-400 hover:text-gray-600">
+                    <span class="material-icons-outlined">close</span>
+                </button>
+            </div>
+
+            <form method="POST" action="{{ route('medicine-categories.store') }}" class="flex items-center gap-2 mb-4">
+                @csrf
+                <input type="text" name="name" required maxlength="120" placeholder="Enter new category name (e.g. Antifungal)"
+                    class="flex-1 px-3.5 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30">
+                <button type="submit" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm cursor-pointer whitespace-nowrap">
+                    + Add Category
+                </button>
+            </form>
+
+            <div class="max-h-72 overflow-y-auto divide-y divide-gray-100 border border-gray-100 rounded-xl">
+                @forelse(($medicineCategories ?? collect()) as $mc)
+                    <div class="p-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/70">
+                        <form method="POST" action="{{ route('medicine-categories.update', $mc->id) }}" class="flex-1 flex items-center gap-2">
+                            @csrf
+                            @method('PUT')
+                            <input type="text" name="name" value="{{ $mc->name }}" required maxlength="120"
+                                class="flex-1 px-2.5 py-1.5 border border-transparent hover:border-gray-200 focus:border-blue-400 focus:bg-white rounded-lg text-xs font-semibold text-gray-800 bg-transparent focus:outline-none">
+                            <button type="submit" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold rounded-md cursor-pointer">Save</button>
+                        </form>
+                        <form method="POST" action="{{ route('medicine-categories.destroy', $mc->id) }}" onsubmit="return confirm('Delete category {{ addslashes($mc->name) }}?');">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit" class="w-7 h-7 rounded-md bg-red-50 hover:bg-red-100 text-red-600 flex items-center justify-center cursor-pointer" title="Delete Category">
+                                <span class="material-icons-outlined" style="font-size:15px;">delete</span>
+                            </button>
+                        </form>
+                    </div>
+                @empty
+                    <div class="p-6 text-center text-xs text-gray-400">No categories found.</div>
+                @endforelse
+            </div>
+
+            <div class="flex justify-end mt-4">
+                <button type="button" onclick="closeCategoryModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-lg cursor-pointer">Close</button>
+            </div>
+        </div>
+    </div>
+
     {{-- DELETE Confirmation Modal --}}
     <div class="modal-overlay" id="delete-modal">
         <div class="modal-content">
@@ -1302,6 +1376,84 @@
         document.getElementById('receive-pr-modal').classList.remove('active');
     }
 
+    // CATEGORY MAINTENANCE Modal & Inline Quick-Add
+    function openCategoryModal() {
+        document.getElementById('category-modal').classList.add('active');
+    }
+    function closeCategoryModal() {
+        document.getElementById('category-modal').classList.remove('active');
+    }
+
+    function toggleQuickCategory(prefix) {
+        const wrap = document.getElementById(prefix + '-quick-cat-wrap');
+        const input = document.getElementById(prefix + '-quick-cat-input');
+        const msg = document.getElementById(prefix + '-quick-cat-msg');
+        if (!wrap) return;
+        wrap.classList.toggle('hidden');
+        if (msg) msg.classList.add('hidden');
+        if (!wrap.classList.contains('hidden') && input) {
+            input.value = '';
+            input.focus();
+        }
+    }
+
+    async function saveQuickCategory(prefix) {
+        const input = document.getElementById(prefix + '-quick-cat-input');
+        const msg = document.getElementById(prefix + '-quick-cat-msg');
+        const name = (input?.value || '').trim();
+        if (!name) return;
+
+        const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+        try {
+            const res = await fetch('{{ route('medicine-categories.store') }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrf,
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({ name })
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                const errText = data?.errors?.name?.[0] || data?.message || 'Could not add category.';
+                if (msg) {
+                    msg.textContent = errText;
+                    msg.className = 'text-[11px] mt-1 font-medium text-red-600';
+                    msg.classList.remove('hidden');
+                }
+                return;
+            }
+
+            // Refresh all category dropdowns alphabetically and select the new category
+            const cats = data.categories || [];
+            ['add-category', 'edit-category', 'filter-category'].forEach(selId => {
+                const sel = document.getElementById(selId);
+                if (!sel) return;
+                const currentVal = selId === (prefix + '-category') ? data.category.name : sel.value;
+                const firstOpt = selId === 'filter-category'
+                    ? '<option value="all">All Categories</option>'
+                    : (selId === 'add-category' ? '<option value="">Select...</option>' : '');
+                sel.innerHTML = firstOpt + cats.map(c => `<option value="${c.replace(/"/g, '&quot;')}">${c}</option>`).join('');
+                sel.value = currentVal;
+            });
+
+            document.getElementById(prefix + '-quick-cat-wrap')?.classList.add('hidden');
+            if (msg) {
+                msg.textContent = `Added "${data.category.name}" and selected it.`;
+                msg.className = 'text-[11px] mt-1 font-medium text-emerald-600';
+                msg.classList.remove('hidden');
+            }
+        } catch (e) {
+            if (msg) {
+                msg.textContent = 'Network error while adding category.';
+                msg.className = 'text-[11px] mt-1 font-medium text-red-600';
+                msg.classList.remove('hidden');
+            }
+        }
+    }
+
     // DELETE Modal
     function openDeleteModal(id, name) {
         document.getElementById('delete-form').action = '/nurse/medicines/' + id;
@@ -1312,20 +1464,6 @@
         document.getElementById('delete-modal').classList.remove('active');
     }
 
-    // Close modals on overlay click
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', function(e) {
-            if (e.target === this) {
-                this.classList.remove('active');
-            }
-        });
-    });
-
-    // Close modals on Escape key
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') {
-            document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
-        }
-    });
+    // Modals close only via X, Cancel, or form submit (disabled backdrop click & Escape)
 </script>
 @endsection

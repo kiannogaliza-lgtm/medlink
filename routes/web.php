@@ -123,6 +123,11 @@ Route::middleware(['auth', 'single.device'])->group(function () {
         Route::delete('/nurse/medicine-batches/{batch}', [MedicineController::class, 'destroyBatch'])->name('medicine-batches.destroy');
         Route::post('/nurse/inventory/parameters', [MedicineController::class, 'updateParameters'])->name('nurse.inventory.parameters');
 
+        // Medicine Category Maintenance
+        Route::post('/nurse/medicine-categories', [MedicineController::class, 'storeCategory'])->name('medicine-categories.store');
+        Route::put('/nurse/medicine-categories/{medicineCategory}', [MedicineController::class, 'updateCategory'])->name('medicine-categories.update');
+        Route::delete('/nurse/medicine-categories/{medicineCategory}', [MedicineController::class, 'destroyCategory'])->name('medicine-categories.destroy');
+
         // Purchase Requests on Critical / Low Stocks
         Route::post('/nurse/purchase-requests', [\App\Http\Controllers\PurchaseRequestController::class, 'store'])->name('nurse.purchase-requests.store');
         Route::patch('/nurse/purchase-requests/{purchaseRequest}/status', [\App\Http\Controllers\PurchaseRequestController::class, 'updateStatus'])->name('nurse.purchase-requests.status');

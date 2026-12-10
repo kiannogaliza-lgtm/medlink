@@ -665,21 +665,7 @@
         document.getElementById('delete-modal').classList.remove('active');
     }
 
-    // Close modals on overlay click
-    document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', function(e) {
-            if (e.target === this) {
-                this.classList.remove('active');
-            }
-        });
-    });
-
-    // Close modals on Escape key
-    document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') {
-            document.querySelectorAll('.modal-overlay.active').forEach(m => m.classList.remove('active'));
-        }
-    });
+    // Modals close only via X, Cancel, or form submit (disabled backdrop click & Escape)
 
     // Auto-open add modal if there were validation errors on store
     @if($errors->any() && old('_method') === null)

@@ -4,14 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\Medicine;
 use App\Models\MedicineBatch;
+use App\Models\MedicineCategory;
 use App\Models\SystemSetting;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 
 class MedicineController extends Controller
 {
-    public static function categories(): array
+    public static function defaultCategories(): array
     {
-        $categories = [
+        return [
             'Acid Reducer',
             'Analgesic / Antipyretic',
             'Antacid',
@@ -35,9 +37,20 @@ class MedicineController extends Controller
             'Topical / Skin Medicine',
             'Vitamins and Supplements',
         ];
+    }
 
+    public static function categories(): array
+    {
+        if (Schema::hasTable('medicine_categories')) {
+            $dbCategories = MedicineCategory::orderBy('name', 'asc')->pluck('name')->all();
+            if (!empty($dbCategories)) {
+                sort($dbCategories, SORT_NATURAL | SORT_FLAG_CASE);
+                return $dbCategories;
+            }
+        }
+
+        $categories = self::defaultCategories();
         sort($categories, SORT_NATURAL | SORT_FLAG_CASE);
-
         return $categories;
     }
 
@@ -243,6 +256,70 @@ class MedicineController extends Controller
 
         return redirect()->route('nurse.inventory', ['tab' => 'parameters'])
             ->with('success', 'Inventory parameters updated successfully.');
+    }
+
+    /**
+     * Add a new Medicine Category (supports AJAX inline add or standard form submit).
+     */
+    public function storeCategory(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120', 'unique:medicine_categories,name'],
+        ], [
+            'name.unique' => 'That medicine category already exists.',
+        ]);
+
+        $cat = MedicineCategory::create(['name' => trim($validated['name'])]);
+
+        if ($request->wantsJson() || $request->ajax()) {
+            return response()->json([
+                'success'    => true,
+                'message'    => "Category \"{$cat->name}\" added.",
+                'category'   => $cat,
+                'categories' => self::categories(),
+            ]);
+        }
+
+        return redirect()->route('nurse.inventory')->with('success', "Medicine category \"{$cat->name}\" added.");
+    }
+
+    /**
+     * Rename an existing Medicine Category and sync medicines using it.
+     */
+    public function updateCategory(Request $request, MedicineCategory $medicineCategory)
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120', 'unique:medicine_categories,name,' . $medicineCategory->id],
+        ], [
+            'name.unique' => 'Another category with that name already exists.',
+        ]);
+
+        $oldName = $medicineCategory->name;
+        $newName = trim($validated['name']);
+        $medicineCategory->update(['name' => $newName]);
+
+        if ($oldName !== $newName) {
+            Medicine::where('category', $oldName)->update(['category' => $newName]);
+        }
+
+        return redirect()->route('nurse.inventory')->with('success', "Category renamed from \"{$oldName}\" to \"{$newName}\".");
+    }
+
+    /**
+     * Delete a Medicine Category (blocked if still assigned to existing medicines).
+     */
+    public function destroyCategory(MedicineCategory $medicineCategory)
+    {
+        $inUse = Medicine::where('category', $medicineCategory->name)->count();
+        if ($inUse > 0) {
+            return redirect()->route('nurse.inventory')
+                ->with('error', "Cannot delete \"{$medicineCategory->name}\" because {$inUse} medicine(s) currently use it.");
+        }
+
+        $name = $medicineCategory->name;
+        $medicineCategory->delete();
+
+        return redirect()->route('nurse.inventory')->with('success', "Category \"{$name}\" deleted.");
     }
 
     /**

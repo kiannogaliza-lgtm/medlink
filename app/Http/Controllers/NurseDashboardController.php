@@ -190,6 +190,10 @@ class NurseDashboardController extends Controller
 
         $openPrCount = $purchaseRequests->whereIn('status', ['Pending', 'Approved', 'Ordered'])->count();
 
+        $medicineCategories = \Illuminate\Support\Facades\Schema::hasTable('medicine_categories')
+            ? \App\Models\MedicineCategory::orderBy('name', 'asc')->get()
+            : collect();
+
         return view('dashboards.nurse-inventory', compact(
             'medicines',
             'inStockCount',
@@ -207,7 +211,8 @@ class NurseDashboardController extends Controller
             'criticalAndLowMedicines',
             'allMedicinesForPr',
             'purchaseRequests',
-            'openPrCount'
+            'openPrCount',
+            'medicineCategories'
         ));
     }
 
